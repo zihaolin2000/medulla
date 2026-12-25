@@ -59,6 +59,219 @@ namespace selectors
     }
 
     /**
+     * @brief Look up if the indexed particle has a michel tag in interaction.
+     * @details Look up if the particle of specified index is found to have a
+     * michel electron at its end point from the interaction. The particle has
+     * to be track like.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @param index of the particle in the interaction.
+     * @return true if the indexed particle end point has a michel tag.
+     */
+    template <class T>
+    bool lookup_michel_tag(const T & obj, size_t index)
+    {
+        bool found_michel(false);
+        const auto & p = obj.particles[index];
+        // Looping through all particles, check if michel electron starting point
+        // is inside the sphere of radius = 3 cm about indexed particle's end point.
+        for(size_t i(0); i < obj.particles.size(); ++i)
+        {
+            if(i == index) continue; // Ignore when looping through the indexed particle itself.
+            const auto & secondary_p = obj.particles[i];
+            if(pvars::semantic_type(secondary_p) == 2) // Check if the secondary particle is michel electron like.
+            {
+                // Find the distance between vertex particle end point and secondary particle start point.
+                double distance = std::sqrt(
+                    std::pow(pvars::start_x(secondary_p) - pvars::end_x(p), 2) +
+                    std::pow(pvars::start_y(secondary_p) - pvars::end_y(p), 2) +
+                    std::pow(pvars::start_z(secondary_p) - pvars::end_z(p), 2)
+                );
+                // Consider distance < 3 cm as a secondary track, 
+                // i.e., michel start point found inside the sphere of radius = 3 cm.
+                if(distance < 3)
+                {
+                    found_michel = true;
+                    break;
+                }
+            }
+        }
+        return found_michel
+    }
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex particle
+     * of the specified particle type.
+     * @details The leading vertex particle is defined as the particle with the
+     * highest kinetic energy coming out of vertex. The vertex distance,
+     * calculated by @ref pvars::vertex_distance function, is required to be
+     * less than 2 cm. The method of calculating kinetic energy is inherited by
+     * the @ref pvars::ke function.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @param pid of the particle type.
+     * @return the index of the leading vertex particle.
+     * @author zihaolin@fnal.gov
+     */
+    template <class T>
+    size_t leading_vertex_particle_index(const T & obj, uint16_t pid)
+    {
+        double leading_ke(0);
+        size_t index(kNoMatch);
+        for(size_t i(0); i < obj.particles.size(); ++i)
+        {
+            const auto & p = obj.particles[i];
+            double energy(pvars::ke(p));
+            if(pvars::pid(p) == pid && energy > leading_ke)
+            {
+                // Distance between interaction vertex and particle start.
+                double vertex_distance = std::sqrt(
+                    std::pow(pvars::start_x(p) - obj.vertex[0], 2) +
+                    std::pow(pvars::start_y(p) - obj.vertex[1], 2) +
+                    std::pow(pvars::start_z(p) - obj.vertex[2], 2)
+                );
+                if(vertex_distance > 2) continue; // Distance > 2 cm is considered not coming out of vertex.
+                leading_ke = energy;
+                index = i;
+            }
+        }
+        return index;
+    }
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex particle
+     * that is track like and has no secondary track connected at end point.
+     * @details The leading non-rescattered track vertex particle is defined
+     * as the particle coming out of vertex with the highest kinetic energy
+     * such that there's no secondary track connected at its end point; shower,
+     * michel, and delta are allowed. The particle is required to has track
+     * semantic type (1).
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @param pid of the particle type.
+     * @return the index of the leading non-rescattered vertex particle.
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_no_rescatter_vertex_particle_index(const T & obj, uint16_t pid)
+    {
+        double leading_ke(0);
+        size_t index(kNoMatch);
+        for(size_t i(0); i < obj.particles.size(); ++i)
+        {
+            const auto & p = obj.particles[i];
+            double energy(pvars::ke(p));
+            if(pvars::pid(p) == pid && energy > leading_ke)
+            {
+                // Distance between interaction vertex and particle start.
+                double vertex_distance = std::sqrt(
+                    std::pow(pvars::start_x(p) - obj.vertex[0], 2) +
+                    std::pow(pvars::start_y(p) - obj.vertex[1], 2) +
+                    std::pow(pvars::start_z(p) - obj.vertex[2], 2)
+                );
+                if(vertex_distance > 2) continue; // vertex_distance > 2 cm is considered not coming out of vertex.
+                bool found_secondary_track(false);
+                // Looping through all particles, check if any other track like particle's starting point
+                // is inside the sphere of radius = 3 cm about vertex particle's end point.
+                for(size_t j(0); j < obj.particles.size(); ++j)
+                {
+                    if(j == i) continue; // Ignore when looping through the vertex particle itself.
+                    const auto & secondary_p = obj.particles[j];
+                    if(pvars::semantic_type(secondary_p) == 1) // Check if the secondary particle is track like.
+                    {
+                        // Find the distance between vertex particle end point and secondary particle start point.
+                        double distance = std::sqrt(
+                            std::pow(pvars::start_x(secondary_p) - pvars::end_x(p), 2) +
+                            std::pow(pvars::start_y(secondary_p) - pvars::end_y(p), 2) +
+                            std::pow(pvars::start_z(secondary_p) - pvars::end_z(p), 2)
+                        );
+                        // Consider distance < 3 cm as a secondary track, 
+                        // i.e., track start point found inside the sphere of radius = 3 cm.
+                        if(distance < 3)
+                        {
+                            found_secondary_track = true;
+                            break;
+                        }
+                    }
+                }
+                if(!found_secondary_track)
+                {
+                    // No secondary track like particle found. The particle is from vertex, is leading (so far in the loop), and is not rescattered. 
+                    leading_ke = energy;
+                    index = i;
+                }
+            }
+        }
+        return index;
+    }
+
+    /**
+     * @brief Finds the index corresponding to the michel tagged leading vertex
+     * particle.
+     * @details The leading michel tagged vertex particle is defined as the
+     * particle coming out of vertex with the highest kinetic energy such that
+     * a michel electron is connected at its end point. The particle is required
+     * to has track semantic type (1).
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @param pid of the particle type.
+     * @return the index of the leading michel tagged vertex particle.
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_michel_tagged_vertex_particle_index(const T & obj, uint16_t pid)
+    {
+        double leading_ke(0);
+        size_t index(kNoMatch);
+        for(size_t i(0); i < obj.particles.size(); ++i)
+        {
+            const auto & p = obj.particles[i];
+            double energy(pvars::ke(p));
+            if(pvars::pid(p) == pid && energy > leading_ke)
+            {
+                // Distance between interaction vertex and particle start.
+                double vertex_distance = std::sqrt(
+                    std::pow(pvars::start_x(p) - obj.vertex[0], 2) +
+                    std::pow(pvars::start_y(p) - obj.vertex[1], 2) +
+                    std::pow(pvars::start_z(p) - obj.vertex[2], 2)
+                );
+                if(vertex_distance > 2) continue; // vertex_distance > 2 cm is considered not coming out of vertex.
+                bool found_michel(false);
+                // Looping through all particles, check if michel electron starting point
+                // is inside the sphere of radius = 3 cm about vertex particle's end point.
+                for(size_t j(0); j < obj.particles.size(); ++j)
+                {
+                    if(j == i) continue; // Ignore when looping through the vertex particle itself.
+                    const auto & secondary_p = obj.particles[j];
+                    if(pvars::semantic_type(secondary_p) == 2) // Check if the secondary particle is michel electron like.
+                    {
+                        // Find the distance between vertex particle end point and secondary particle start point.
+                        double distance = std::sqrt(
+                            std::pow(pvars::start_x(secondary_p) - pvars::end_x(p), 2) +
+                            std::pow(pvars::start_y(secondary_p) - pvars::end_y(p), 2) +
+                            std::pow(pvars::start_z(secondary_p) - pvars::end_z(p), 2)
+                        );
+                        // Consider distance < 3 cm as a secondary track, 
+                        // i.e., michel start point found inside the sphere of radius = 3 cm.
+                        if(distance < 3)
+                        {
+                            found_michel = true;
+                            break;
+                        }
+                    }
+                }
+                if(found_michel)
+                {
+                    // No secondary track like particle found. The particle is from vertex, is leading (so far in the loop), and is not rescattered. 
+                    leading_ke = energy;
+                    index = i;
+                }
+            }
+        }
+        return index;
+    }
+
+    /**
      * @brief Finds the index corresponding to the longest track.
      * @details The longest track is defined as the track with the longest
      * length, which is calculated upstream in SPINE. The particle instance is
@@ -230,5 +443,142 @@ namespace selectors
         return leading_particle_index(obj, pvars::kProton);
     }
     REGISTER_SELECTOR(leading_proton, leading_proton);
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex photon.
+     * @details The leading vertex photon is defined as the photon with the 
+     * highest kinetic energy coming out of vertex.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading vertex photon (highest KE).
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_vertex_photon(const T & obj)
+    {
+        return leading_vertex_particle_index(obj, pvars::kPhoton);
+    }
+    REGISTER_SELECTOR(leading_vertex_photon, leading_vertex_photon);
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex electron.
+     * @details The leading vertex electron is defined as the electron with the
+     * highest kinetic energy coming out of vertex. If the interaction is a true
+     * interaction, the initial kinetic energy is used instead of the CSDA
+     * kinetic energy.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading vertex electron (highest KE).
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_vertex_electron(const T & obj)
+    {
+        return leading_vertex_particle_index(obj, pvars::kElectron);
+    }
+    REGISTER_SELECTOR(leading_vertex_electron, leading_vertex_electron);
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex muon.
+     * @details The leading vertex muon is defined as the muon with the highest
+     * kinetic energy coming out of vertex.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading vertex muon (highest KE).
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_vertex_muon(const T & obj)
+    {
+        return leading_vertex_particle_index(obj, pvars::kMuon);
+    }
+    REGISTER_SELECTOR(leading_vertex_muon, leading_vertex_muon);
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex pion.
+     * @details The leading vertex pion is defined as the pion with the highest
+     * kinetic energy coming out of vertex.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading vertex pion (highest KE).
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_vertex_pion(const T & obj)
+    {
+        return leading_vertex_particle_index(obj, pvars::kPion);
+    }
+    REGISTER_SELECTOR(leading_vertex_pion, leading_vertex_pion);
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex proton.
+     * @details The leading vertex proton is defined as the proton with the
+     * highest kinetic energy coming out of vertex.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading vertex proton (highest KE).
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_vertex_proton(const T & obj)
+    {
+        return leading_vertex_particle_index(obj, pvars::kProton);
+    }
+    REGISTER_SELECTOR(leading_vertex_proton, leading_vertex_proton);
+
+    /**
+     * @brief Finds the index corresponding to the leading non-rescattered
+     * vertex pion.
+     * @details The leading non-rescattered vertex pion is defined as the
+     * pion with the highest kinetic energy coming out of vertex, and no
+     * secondary track connected at end point.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading non-rescattered vertex pion.
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_no_rescatter_vertex_pion(const T & obj)
+    {
+        return leading_no_rescatter_vertex_particle_index(obj, pvars::kPion);
+    }
+    REGISTER_SELECTOR(leading_no_rescatter_vertex_pion, leading_no_rescatter_vertex_pion);
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex pion with
+     * michel electron connected at end point.
+     * @details The leading michel end point vertex pion is defined as the
+     * pion with the highest kinetic energy coming out of vertex, and a michel
+     * electron is connected at end point.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading vertex pion with michel electron at end
+     * point.
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_michel_tag_vertex_pion(const T & obj)
+    {
+        return leading_michel_tag_vertex_particle_index(obj, pvars::kPion);
+    }
+    REGISTER_SELECTOR(leading_michel_tag_vertex_pion, leading_michel_tag_vertex_pion);
+
+    /**
+     * @brief Finds the index corresponding to the leading non-rescattered
+     * vertex proton.
+     * @details The leading non-rescattered vertex proton is defined as the
+     * proton with the highest kinetic energy coming out of vertex, and no
+     * secondary track connected at end point.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading non-rescattered vertex proton.
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_no_rescatter_vertex_proton(const T & obj)
+    {
+        return leading_no_rescatter_vertex_particle_index(obj, pvars::kProton);
+    }
+    REGISTER_SELECTOR(leading_no_rescatter_vertex_proton, leading_no_rescatter_vertex_proton);
 }
 #endif // SELECTORS_H
