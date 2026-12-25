@@ -11,6 +11,7 @@
  */
 #ifndef SELECTORS_H
 #define SELECTORS_H
+#include <cmath>
 #include <vector>
 
 #include "framework.h"
@@ -398,5 +399,216 @@ namespace selectors
         return index;
     }
     REGISTER_SELECTOR(target_michel, target_michel);
+
+    // Match another particle's start to this endpoint. Semantic types 1 and 2
+    // denote a track and a Michel electron, respectively.
+    template<class T>
+    bool has_endpoint_particle(const T & obj, size_t index, int semantic_type)
+    {
+        const auto & p = obj.particles[index];
+        for(size_t j(0); j < obj.particles.size(); ++j)
+        {
+            if(j == index) continue;
+            const auto & other = obj.particles[j];
+            if(pvars::semantic_type(other) != semantic_type) continue;
+            const double distance_cm = std::sqrt(
+                std::pow(pvars::start_x(other) - pvars::end_x(p), 2) +
+                std::pow(pvars::start_y(other) - pvars::end_y(p), 2) +
+                std::pow(pvars::start_z(other) - pvars::end_z(p), 2));
+            if(distance_cm < 3.0) return true;
+        }
+        return false;
+    }
+
+    template<class T>
+    bool lookup_michel_tag(const T & obj, size_t index)
+    {
+        return has_endpoint_particle(obj, index, 2);
+    }
+
+    // Apply the endpoint test before ranking by KE. The vertex requirement
+    // uses geometric proximity independently of SPINE primary classification.
+    template<class T, class EndpointTest>
+    size_t leading_vertex_candidate(const T & obj, uint16_t pid, EndpointTest accept)
+    {
+        double leading_ke(0);
+        size_t index(kNoMatch);
+        for(size_t i(0); i < obj.particles.size(); ++i)
+        {
+            const auto & p = obj.particles[i];
+            const double energy(pvars::ke(p));
+            if(pvars::pid(p) == pid && energy > leading_ke)
+            {
+                const double distance_cm = std::sqrt(
+                    std::pow(pvars::start_x(p) - obj.vertex[0], 2) +
+                    std::pow(pvars::start_y(p) - obj.vertex[1], 2) +
+                    std::pow(pvars::start_z(p) - obj.vertex[2], 2));
+                if(distance_cm > 2.0 || !accept(i)) continue;
+                leading_ke = energy;
+                index = i;
+            }
+        }
+        return index;
+    }
+
+    template<class T>
+    size_t leading_vertex_particle_index(const T & obj, uint16_t pid)
+    {
+        return leading_vertex_candidate(obj, pid, [](size_t) { return true; });
+    }
+
+    // "No rescatter" is a proxy based on the absence of a nearby track start.
+    template<class T>
+    size_t leading_no_rescatter_vertex_particle_index(const T & obj, uint16_t pid)
+    {
+        return leading_vertex_candidate(obj, pid, [&obj](size_t i) {
+            return !has_endpoint_particle(obj, i, 1);
+        });
+    }
+
+    template<class T>
+    size_t leading_michel_tagged_vertex_particle_index(const T & obj, uint16_t pid)
+    {
+        return leading_vertex_candidate(obj, pid, [&obj](size_t i) {
+            return lookup_michel_tag(obj, i);
+        });
+    }
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex photon.
+     * @details The leading vertex photon is defined as the photon with the
+     * highest kinetic energy coming out of vertex.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading vertex photon (highest KE).
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_vertex_photon(const T & obj)
+    {
+        return leading_vertex_particle_index(obj, pvars::kPhoton);
+    }
+    REGISTER_SELECTOR(leading_vertex_photon, leading_vertex_photon);
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex electron.
+     * @details The leading vertex electron is defined as the electron with the
+     * highest kinetic energy coming out of vertex. If the interaction is a true
+     * interaction, the initial kinetic energy is used instead of the CSDA
+     * kinetic energy.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading vertex electron (highest KE).
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_vertex_electron(const T & obj)
+    {
+        return leading_vertex_particle_index(obj, pvars::kElectron);
+    }
+    REGISTER_SELECTOR(leading_vertex_electron, leading_vertex_electron);
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex muon.
+     * @details The leading vertex muon is defined as the muon with the highest
+     * kinetic energy coming out of vertex.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading vertex muon (highest KE).
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_vertex_muon(const T & obj)
+    {
+        return leading_vertex_particle_index(obj, pvars::kMuon);
+    }
+    REGISTER_SELECTOR(leading_vertex_muon, leading_vertex_muon);
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex pion.
+     * @details The leading vertex pion is defined as the pion with the highest
+     * kinetic energy coming out of vertex.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading vertex pion (highest KE).
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_vertex_pion(const T & obj)
+    {
+        return leading_vertex_particle_index(obj, pvars::kPion);
+    }
+    REGISTER_SELECTOR(leading_vertex_pion, leading_vertex_pion);
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex proton.
+     * @details The leading vertex proton is defined as the proton with the
+     * highest kinetic energy coming out of vertex.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading vertex proton (highest KE).
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_vertex_proton(const T & obj)
+    {
+        return leading_vertex_particle_index(obj, pvars::kProton);
+    }
+    REGISTER_SELECTOR(leading_vertex_proton, leading_vertex_proton);
+
+    /**
+     * @brief Finds the index corresponding to the leading non-rescattered
+     * vertex pion.
+     * @details The leading non-rescattered vertex pion is defined as the
+     * pion with the highest kinetic energy coming out of vertex, and no
+     * secondary track connected at end point.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading non-rescattered vertex pion.
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_no_rescatter_vertex_pion(const T & obj)
+    {
+        return leading_no_rescatter_vertex_particle_index(obj, pvars::kPion);
+    }
+    REGISTER_SELECTOR(leading_no_rescatter_vertex_pion, leading_no_rescatter_vertex_pion);
+
+    /**
+     * @brief Finds the index corresponding to the leading vertex pion with
+     * michel electron connected at end point.
+     * @details The leading michel end point vertex pion is defined as the
+     * pion with the highest kinetic energy coming out of vertex, and a michel
+     * electron is connected at end point.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading vertex pion with michel electron at end
+     * point.
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_michel_tag_vertex_pion(const T & obj)
+    {
+        return leading_michel_tagged_vertex_particle_index(obj, pvars::kPion);
+    }
+    REGISTER_SELECTOR(leading_michel_tag_vertex_pion, leading_michel_tag_vertex_pion);
+
+    /**
+     * @brief Finds the index corresponding to the leading non-rescattered
+     * vertex proton.
+     * @details The leading non-rescattered vertex proton is defined as the
+     * proton with the highest kinetic energy coming out of vertex, and no
+     * secondary track connected at end point.
+     * @tparam T the type of interaction (true or reco).
+     * @param obj the interaction to operate on.
+     * @return the index of the leading non-rescattered vertex proton.
+     * @author zihaolin@fnal.gov
+     */
+    template<class T>
+    size_t leading_no_rescatter_vertex_proton(const T & obj)
+    {
+        return leading_no_rescatter_vertex_particle_index(obj, pvars::kProton);
+    }
+    REGISTER_SELECTOR(leading_no_rescatter_vertex_proton, leading_no_rescatter_vertex_proton);
 }
 #endif // SELECTORS_H
